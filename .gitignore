@@ -1,0 +1,38 @@
+# Outputs: contain or derive from patient data. Never commit them.
+data/
+models/
+reports/
+logs/
+slurm_*.out
+*.zip
+
+# Any data, model or result file, wherever it is
+*.csv
+*.tsv
+*.txt
+!requirements.txt
+*.parquet
+*.joblib
+*.pkl
+*.pt
+*.pth
+*.npz
+*.npy
+*.safetensors
+*.bin
+
+# Pretrained language model (licensed separately; never redistribute)
+SweDeClinBERT/
+**/SweDeClinBERT/
+
+# Environments and editor files
+env/
+.venv/
+venv/
+.env
+.vscode/
+.ipynb_checkpoints/
+
+# Python
+__pycache__/
+*.pyc

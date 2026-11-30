@@ -1,0 +1,15 @@
+# Packages needed by the pipeline. For exact reproducibility, replace this
+# list with the pinned versions of your environment: pip freeze > requirements.txt
+pandas
+numpy
+scikit-learn
+xgboost
+joblib
+torch
+transformers
+pyyaml
+sktime
+numba
+shap
+tableone
+matplotlib

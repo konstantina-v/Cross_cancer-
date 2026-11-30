@@ -1,0 +1,228 @@
+# =============================================================================
+# Model configuration: the single source of truth for all model settings.
+#
+# Every script reads its settings from this file. Each model has:
+#
+#   params         The model's settings. Used unchanged for training on the
+#                  source cohort, for direct transfer (the source model is
+#                  applied as it is) and as the starting point of fine-tuning.
+#   class_balance  How the two classes are balanced during training:
+#                    none                    no weighting
+#                    negatives_per_positive  positives weighted by the number
+#                                            of negatives per positive in the
+#                                            training data
+#                  (logistic regression and Random Forest balance through
+#                  their own class_weight setting in params instead)
+#   fine_tuning    Only what fine-tuning adds on top: how to continue training
+#                  the source model on a target cohort. Absent = the model is
+#                  not fine-tuned.
+#
+# "TO CONFIRM" marks a class_balance that is not documented yet and must be
+# checked against the original training script before that model is used.
+#
+# Cohort-only training on the target cohorts will use the same params by
+# default. Any cohort-only exceptions would go into a separate, clearly
+# marked "cohort_only:" block per model.
+# =============================================================================
+
+seed: 42
+
+evaluation:
+  threshold: 0.5          # fixed classification threshold, never tuned
+  n_bootstrap: 2000        # stratified bootstrap resamples for the confidence intervals
+  ci_level: 0.95
+
+cross_validation:
+  n_folds: 5              # source cohort, stratified by cohort and outcome
+
+# Sentence censoring of the clinical notes, applied once before every text
+# model (src.preprocessing.text_censoring). A sentence is removed if it
+# matches any of these Python regular expressions.
+text_censoring:
+  sentence_patterns:
+    - '(\s[tnmTNM]\d|(?i:metastas))'   # TNM stage (e.g. " T2", " N1") or "metastas..." (case-sensitive)
+    - '(?i)\bmet\b'               # the abbreviation "met", any case
+
+# TF-IDF representation of the clinical notes (TF-IDF + Random Forest and
+# early fusion). Fitted on the training data only.
+tfidf:
+  remove_dates: true      # drop years 1900-2099 and full dates before tokenising
+  max_features: 5000
+  ngram_range: [1, 1]     # unigrams
+  min_df: 2
+  max_df: 0.95
+  sublinear_tf: true
+  lowercase: true
+
+models:
+
+  # ---------------------------------------------------------------------------
+  # Tabular models: age group, gender, diagnoses, lab mean/last/count
+  # ---------------------------------------------------------------------------
+  tabular_lr:
+    params:
+      C: 1.0
+      penalty: l2
+      solver: liblinear
+      class_weight: balanced
+      max_iter: 5000
+    class_balance: none     # balanced through class_weight above
+
+  tabular_xgboost:
+    params:
+      n_estimators: 400
+      max_depth: 3
+      learning_rate: 0.05
+      subsample: 0.8
+      colsample_bytree: 0.8
+      min_child_weight: 3
+      reg_lambda: 1.0
+      objective: binary:logistic
+    class_balance: negatives_per_positive
+    fine_tuning:
+      extra_trees: 50       # trees added on the target data
+
+  tabular_dnn:
+    params:
+      hidden_dims: [128, 64]
+      dropout: 0.20
+      lr: 1.0e-3
+      weight_decay: 1.0e-4
+      batch_size: 64
+      epochs: 80
+    class_balance: negatives_per_positive
+    fine_tuning:            # continue from the source weights, more gently
+      lr: 1.0e-4
+      weight_decay: 1.0e-4
+      batch_size: 32
+      epochs: 20
+
+  # ---------------------------------------------------------------------------
+  # Medication time series: monthly counts per ATC subgroup, M7-M2
+  # ---------------------------------------------------------------------------
+  rocket_lr:
+    params:
+      num_kernels: 5000
+      C: 1.0
+      penalty: l2
+      solver: lbfgs
+      class_weight: balanced
+      max_iter: 5000
+    class_balance: none
+
+  knn:
+    params:
+      n_neighbors: 11
+      weights: distance
+      metric: euclidean
+      algorithm: brute
+    class_balance: none
+
+  timeseries_gru:
+    params:
+      hidden_dim: 64
+      num_layers: 1
+      dropout: 0.20
+      lr: 1.0e-3
+      weight_decay: 1.0e-5
+      batch_size: 64
+      epochs: 60
+    class_balance: negatives_per_positive
+    fine_tuning:
+      lr: 1.0e-4
+      weight_decay: 1.0e-5
+      batch_size: 32
+      epochs: 20
+      grad_clip_max_norm: 1.0
+
+  # ---------------------------------------------------------------------------
+  # Clinical text
+  # ---------------------------------------------------------------------------
+  
+  tfidf_rf:
+    params:
+      n_estimators: 500
+      max_depth: null
+      min_samples_split: 2
+      min_samples_leaf: 1
+      max_features: sqrt
+      class_weight: balanced_subsample
+    class_balance: none     # balanced through class_weight above
+    fine_tuning:
+      total_trees: 600      # warm start: 500 source trees + 100 target trees
+
+  swedeclinbert_gru:
+    params:
+      max_tokens: 256       # per note; SweDeClin-BERT stays frozen
+      encode_batch_size: 16 # notes per batch when encoding with BERT
+      hidden_dim: 128
+      num_layers: 1
+      dropout: 0.20
+      bidirectional: false
+      lr: 1.0e-3
+      weight_decay: 1.0e-5
+      batch_size: 64
+      epochs: 15
+    class_balance: negatives_per_positive
+    fine_tuning:            # only the GRU and classifier are adapted
+      lr: 1.0e-4
+      weight_decay: 1.0e-5
+      batch_size: 32
+      epochs: 5
+      grad_clip_max_norm: 1.0
+
+  # ---------------------------------------------------------------------------
+  # Early fusion: tabular + flattened medications + TF-IDF in one vector
+  # ---------------------------------------------------------------------------
+  early_fusion_lr:
+    params:
+      C: 1.0
+      penalty: l2
+      solver: liblinear
+      class_weight: balanced
+      max_iter: 5000
+    class_balance: none
+
+  early_fusion_xgboost:
+    params:
+      n_estimators: 400
+      max_depth: 3
+      learning_rate: 0.05
+      subsample: 0.8
+      colsample_bytree: 0.8
+      min_child_weight: 1
+      reg_lambda: 1.0
+      objective: binary:logistic
+    class_balance: negatives_per_positive  
+    fine_tuning:
+      extra_trees: 50
+
+  early_fusion_dnn:
+    params:
+      hidden_dims: [128, 64]
+      dropout: 0.20
+      lr: 1.0e-3
+      weight_decay: 1.0e-4
+      batch_size: 64
+      epochs: 40
+    class_balance: negatives_per_positive   # TO CONFIRM
+    fine_tuning:
+      lr: 1.0e-4
+      weight_decay: 1.0e-4
+      batch_size: 32
+      epochs: 20
+
+  late_fusion:
+    # No model of its own: the mean of the held-out probabilities of the best
+    # model per data type (highest source AUPRC), under every strategy. The
+    # components keep their own settings, including their own fine_tuning.
+    params:
+      weights:
+        tabular: 0.3333333333333333
+        timeseries: 0.3333333333333333
+        text: 0.3333333333333333
+      candidates:
+        tabular: [tabular_lr, tabular_xgboost, tabular_dnn]
+        timeseries: [rocket_lr, knn, timeseries_gru]
+        text: [tfidf_rf, swedeclinbert_gru]
+    class_balance: none
