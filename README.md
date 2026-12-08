@@ -793,8 +793,6 @@ are included in this repository.**
 
 ## Citation
 
-*Add citation information here.*
 
 ## License
 
-*Add a license here (for example MIT) before publishing.*
